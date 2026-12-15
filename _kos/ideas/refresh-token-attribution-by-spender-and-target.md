@@ -23,13 +23,14 @@ Board-refresh attribution is one label in a larger picture the operator calls pe
 - critic's requirements C-05 (meter at write time), C-09 to C-11 (the cost meter, with billed and list-price columns kept apart) and C-12 (session-to-outcome links written at the time), in `sim/requirements.md` in critic. C-12 is the closest match: a join made at write time survives, and a join made later does not.
 - beadle's finding-007: the harness's metrics carried a session id and no project dimension, and the attribution was recoverable only by an offline join that breaks once logs rotate. That was measured on 2026-06-28 for another tool, and it is not rechecked here for the refresh.
 - beadle's finding-008: measurement across runs and over time is critic's job, and beadle surfaces. This idea keeps to that line. beadle would write labels; critic would do the arithmetic.
-- beadle's grader-fanout-algorithmics idea, item 7: the store recorded no timings or token counts at the time of writing, and the idea names per-grader perf notes in the store as the cheap alternative to OTEL.
+- beadle's grader-fanout-algorithmics idea, item 7: the store recorded no timings or token counts at the time of writing, and the idea names per-grader perf notes in the store as the cheap alternative to OTEL. That is out of date: the refresh now writes them (see the dispatch ledger below).
 - marvel's finding-008 (harness-native telemetry) and finding-037 (Codex ignores OTEL environment variables but takes per-process config): they bound which harnesses can carry an attribute through OTEL at all.
 - The fleet's token-audit work, cited by description (it is in a private repository): it measured tokens per seat and per role, and its files carry host, identity and account columns. It is the existing consumer of a per-role label, and it would need a target column to answer the question asked here.
 
 ## Facts about the refresh that shape the options
 
-- Refreshes run as marvel scheduled roles on more than one cluster, under different accounts. There is one refresh per cluster today, and a weekly one is being added. So one board can be spent on from several accounts, and one account carries refreshes of several boards.
+- Refreshes run as marvel scheduled roles on more than one cluster, under different accounts. There is one refresh per cluster today, and a weekly one exists on one cluster. So one board can be spent on from several accounts, and one account carries refreshes of several boards.
+- The refresh already keeps a dispatch ledger. `.claude/commands/dashboard-refresh.md` (the dispatch ledger bullet) records per dispatch the grader id, mode, batch size, issue numbers, spawn and end timestamps, outcome and the tokens the harness reports, plus per-phase timings, and appends them to the store as `beadle note <target> --topic perf` records. `_kos/nodes/frontier/question-grader-fanout-efficiency.yaml` says every run writes these records, run 17 retroactively and run 18 live. The ledger carries no spender label, no target group and no session ids, so it says what each dispatch cost and cannot yet say whose spend it was or for which group. Nothing in this idea needs a second record if the ledger can carry those three.
 - The refresh fans out to grader subagents (run-14 used 17). Spend sits in those subagent sessions as well as in the parent, so a label set only on the parent may not reach them. That is untested.
 - A target is a repository with an intent manifest under `targets/`. Some targets are public and some belong to a private employer target. The grouping value for a private target must not be written in this public repository.
 
@@ -40,16 +41,16 @@ They may contradict each other. Each keeps its tradeoff.
 1. **A target label on the role or firing.** The scheduled role (or each firing of it) carries `spender=beadle` and `target_group=<group>` as part of its identity or environment.
    - For: it is set once, outside the model, so it cannot be forgotten mid-run. A role name already reaches the per-role token audit, so the spender half may cost nothing.
    - Against: one role per target multiplies roles, and an environment value per firing needs the launcher to pass it. A refresh that covers several targets in one firing has no single value.
-2. **A field in the refresh's results file.** Each refresh writes a record with its run id, spender, target group, the session ids it used, and the token totals it read back.
-   - For: it is the join key that C-12 asks for, written at the time. It works for any harness.
-   - Against: it is self-reported, so it is only as good as the refresh's own code. Token totals read back from the harness may be a floor.
+2. **Extend the dispatch ledger.** The `--topic perf` records the refresh already writes gain the labels they lack: spender, target group and the session ids each dispatch used. The token totals the ledger already reads back stay as they are.
+   - For: it is the join key that C-12 asks for, written at the time, on a record that exists today. It works for any harness.
+   - Against: it is self-reported, so it is only as good as the refresh's own code. Token totals read back from the harness may be a floor, and the ledger's own wording is "tokens if the harness reports them".
 3. **OTEL resource attributes.** Set `spender` and `target_group` as resource attributes at session start, as finding-007 recommended for project attribution.
    - For: the labels reach every metric the harness emits, with no join.
    - Against: only harnesses that honour them. marvel's finding-037 says Codex ignores the environment variables and needs per-process config. A subagent's session may not inherit them.
 4. **An offline join.** Keep the harness records as they are, and join them to beadle's run records by session id, after the fact.
    - For: no change to the refresh or the roles.
    - Against: finding-007's own complaint. It breaks when logs rotate, it needs a manual merge, and C-05 says a meter that reads after the fact reads a floor.
-5. **Two-level attribution.** Spender comes from the role name (mechanism 1 or the audit's existing role column). The target group comes from the results file (mechanism 2). Each half uses the cheapest source that is reliable for it.
+5. **Two-level attribution.** Spender comes from the role name (mechanism 1 or the audit's existing role column). The target group comes from the dispatch ledger (mechanism 2). Each half uses the cheapest source that is reliable for it.
    - For: neither half carries a cost it does not need.
    - Against: two sources can disagree, and someone has to say which wins.
 
@@ -58,11 +59,11 @@ They may contradict each other. Each keeps its tradeoff.
 These are proposed names, not existing fields.
 
 - **The operator's AI usage and cost reports.** They would group by a `spender` value of `beadle`, then by a `target_group` value, and sum across accounts and clusters, since one refresh may be billed to several accounts. The group names for private targets stay in the reports and never in this repository. Whether the reports can take a new label depends on how they ingest, which this idea has not checked.
-- **critic.** It would read the results-file record per firing (run id, spender, target group, session ids, tokens) and join it to its own ledger by session id. That would let critic put cost beside outcome for a firing, for example tokens per item whose classification a maintainer kept. critic's side was not checked: this names the fields critic would need, and leaves its input shape to critic.
+- **critic.** It would read the dispatch ledger records per firing (run id, spender, target group, session ids, tokens) and join it to its own ledger by session id. That would let critic put cost beside outcome for a firing, for example tokens per item whose classification a maintainer kept. critic's side was not checked: this names the fields critic would need, and leaves its input shape to critic.
 
 ## Diagnostic, not a gate
 
-Cost per board is a vital sign. It informs the operator and critic and never blocks a refresh, and it is not a target. A refresh that gets cheaper by classifying less has lost quality, which is the Goodhart failure beadle's principle 5 names. Each cost figure should sit beside an outcome.
+Cost per board is a vital sign. It informs the operator and critic and never blocks a refresh, and it is not a target. A refresh that gets cheaper by classifying less has lost quality, which is the failure that item 5, "No Goodhart", of the non-negotiable invariants in beadle's CLAUDE.md names. Each cost figure should sit beside an outcome.
 
 ## Open questions
 
